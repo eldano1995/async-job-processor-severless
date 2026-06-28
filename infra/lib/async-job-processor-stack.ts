@@ -4,8 +4,9 @@ import { Duration, RemovalPolicy } from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 
 import * as apigatewayv2 from 'aws-cdk-lib/aws-apigatewayv2';
-import * as integrations from 'aws-cdk-lib/aws-apigatewayv2-integrations';
+import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
+import * as integrations from 'aws-cdk-lib/aws-apigatewayv2-integrations';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as lambdaNodejs from 'aws-cdk-lib/aws-lambda-nodejs';
 import * as logs from 'aws-cdk-lib/aws-logs';
@@ -46,7 +47,20 @@ export class AsyncJobProcessorStack extends cdk.Stack {
         maxReceiveCount: 3,
       },
     });
+    const dlqMessagesAlarm = new cloudwatch.Alarm(this, 'DlqMessagesAlarm', {
+      alarmDescription: 'Alarm when the dead-letter queue has one or more visible messages.',
+      metric: deadLetterQueue.metricApproximateNumberOfMessagesVisible({
+        period: Duration.minutes(1),
+      }),
+      threshold: 1,
+      evaluationPeriods: 1,
+      comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+    });
 
+    const apiLogGroup = new logs.LogGroup(this, 'ApiFunctionLogGroup', {
+      retention: logs.RetentionDays.ONE_WEEK,
+      removalPolicy: RemovalPolicy.DESTROY,
+    });
     const apiFunction = new lambdaNodejs.NodejsFunction(this, 'ApiFunction', {
       runtime: lambda.Runtime.NODEJS_20_X,
       entry: path.join(projectRoot, 'services/api/src/handler.ts'),
@@ -54,14 +68,27 @@ export class AsyncJobProcessorStack extends cdk.Stack {
       handler: 'handler',
       timeout: Duration.seconds(10),
       memorySize: 256,
-      logRetention: logs.RetentionDays.ONE_WEEK,
+      logGroup: apiLogGroup,
       environment: {
         INPUT_BUCKET_NAME: inputBucket.bucketName,
         JOBS_TABLE_NAME: jobsTable.tableName,
         MAIN_QUEUE_URL: mainQueue.queueUrl,
       },
     });
+    const apiErrorsAlarm = new cloudwatch.Alarm(this, 'ApiFunctionErrorsAlarm', {
+      alarmDescription: 'Alarm when the API Lambda has one or more errors.',
+      metric: apiFunction.metricErrors({
+        period: Duration.minutes(1),
+      }),
+      threshold: 1,
+      evaluationPeriods: 1,
+      comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+    });
 
+    const workerLogGroup = new logs.LogGroup(this, 'WorkerFunctionLogGroup', {
+      retention: logs.RetentionDays.ONE_WEEK,
+      removalPolicy: RemovalPolicy.DESTROY,
+    });
     const workerFunction = new lambdaNodejs.NodejsFunction(this, 'WorkerFunction', {
       runtime: lambda.Runtime.NODEJS_20_X,
       entry: path.join(projectRoot, 'services/worker/src/handler.ts'),
@@ -69,11 +96,20 @@ export class AsyncJobProcessorStack extends cdk.Stack {
       handler: 'handler',
       timeout: Duration.seconds(30),
       memorySize: 256,
-      logRetention: logs.RetentionDays.ONE_WEEK,
+      logGroup: workerLogGroup,
       environment: {
         INPUT_BUCKET_NAME: inputBucket.bucketName,
         JOBS_TABLE_NAME: jobsTable.tableName,
       },
+    });
+    const workerErrorsAlarm = new cloudwatch.Alarm(this, 'WorkerFunctionErrorsAlarm', {
+      alarmDescription: 'Alarm when the Worker Lambda has one or more errors.',
+      metric: workerFunction.metricErrors({
+        period: Duration.minutes(1),
+      }),
+      threshold: 1,
+      evaluationPeriods: 1,
+      comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
     });
 
     inputBucket.grants.put(apiFunction);
@@ -129,6 +165,25 @@ export class AsyncJobProcessorStack extends cdk.Stack {
 
     new cdk.CfnOutput(this, 'DeadLetterQueueUrl', {
       value: deadLetterQueue.queueUrl,
+    });
+    new cdk.CfnOutput(this, 'ApiLogGroupName', {
+      value: apiLogGroup.logGroupName,
+    });
+
+    new cdk.CfnOutput(this, 'WorkerLogGroupName', {
+      value: workerLogGroup.logGroupName,
+    });
+
+    new cdk.CfnOutput(this, 'DlqAlarmName', {
+      value: dlqMessagesAlarm.alarmName,
+    });
+
+    new cdk.CfnOutput(this, 'ApiErrorsAlarmName', {
+      value: apiErrorsAlarm.alarmName,
+    });
+
+    new cdk.CfnOutput(this, 'WorkerErrorsAlarmName', {
+      value: workerErrorsAlarm.alarmName,
     });
   }
 }

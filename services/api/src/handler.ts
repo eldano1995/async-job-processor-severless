@@ -37,8 +37,9 @@ export const handler = async (event: any) => {
 
   const method = event.requestContext?.http?.method;
   const path = event.rawPath || "";
+  const routeKey = event.routeKey;
 
-  if (method === "POST" && path === "/jobs") {
+  if (routeKey === "POST /jobs") {
     let body: any;
 
     try {
@@ -94,8 +95,8 @@ export const handler = async (event: any) => {
     return response(202, { jobId, status: "QUEUED" });
   }
 
-  if (method === "GET" && path.startsWith("/jobs/")) {
-    const jobId = decodeURIComponent(path.split("/").pop() || "");
+  if (routeKey === "GET /jobs/{jobId}") {
+    const jobId = event.pathParameters?.jobId;
 
     if (!jobId) {
       return response(400, { error: "Missing jobId" });

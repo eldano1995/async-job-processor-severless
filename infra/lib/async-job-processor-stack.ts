@@ -39,7 +39,7 @@ export class AsyncJobProcessorStack extends cdk.Stack {
     });
 
     const mainQueue = new sqs.Queue(this, 'MainQueue', {
-      visibilityTimeout: Duration.seconds(60),
+      visibilityTimeout: Duration.seconds(10),
       retentionPeriod: Duration.days(4),
       deadLetterQueue: {
         queue: deadLetterQueue,

@@ -11,6 +11,8 @@ const INPUT_BUCKET_NAME = process.env.INPUT_BUCKET_NAME;
 const JOBS_TABLE_NAME = process.env.JOBS_TABLE_NAME;
 const MAIN_QUEUE_URL = process.env.MAIN_QUEUE_URL;
 
+
+
 function response(statusCode: number, body: unknown) {
   return {
     statusCode,
@@ -35,10 +37,7 @@ export const handler = async (event: any) => {
     return response(500, { error: "Server configuration error" });
   }
 
-  const method = event.requestContext?.http?.method;
-  const path = event.rawPath || "";
   const routeKey = event.routeKey;
-
   if (routeKey === "POST /jobs") {
     let body: any;
 
@@ -91,6 +90,10 @@ export const handler = async (event: any) => {
         },
       },
     }));
+    console.log("job queued", {
+      jobId,
+      inputS3Key,
+    });
 
     return response(202, { jobId, status: "QUEUED" });
   }
@@ -114,6 +117,10 @@ export const handler = async (event: any) => {
     }
 
     const item = result.Item;
+    console.log("job fetched", {
+      jobId,
+      status: item.status.S,
+    });
 
     return response(200, {
       jobId: item.jobId.S,
@@ -121,6 +128,9 @@ export const handler = async (event: any) => {
       inputS3Key: item.inputS3Key?.S,
       result: item.resultJson?.S ? JSON.parse(item.resultJson.S) : undefined,
       error: item.error?.S,
+      attempts: item.attempts?.N ? Number(item.attempts.N) : undefined,
+      lastError: item.lastError?.S,
+      lastFailedAt: item.lastFailedAt?.S,
       createdAt: item.createdAt?.S,
       updatedAt: item.updatedAt?.S,
     });

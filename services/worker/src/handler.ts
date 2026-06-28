@@ -26,6 +26,40 @@ type JobResult = {
   uppercasePreview: string;
 };
 
+async function recordJobFailureAttempt(jobId: string, error: unknown): Promise<void> {
+  if (!JOBS_TABLE_NAME) {
+    throw new Error("Missing JOBS_TABLE_NAME environment variable");
+  }
+
+  const now = new Date().toISOString();
+  const message = error instanceof Error ? error.message : String(error);
+
+  await ddb.send(
+    new UpdateItemCommand({
+      TableName: JOBS_TABLE_NAME,
+      Key: { jobId: { S: jobId } },
+      UpdateExpression: [
+        "SET #lastError = :lastError",
+        "#lastFailedAt = :lastFailedAt",
+        "#updatedAt = :updatedAt",
+        "ADD #attempts :inc",
+      ].join(" "),
+      ExpressionAttributeNames: {
+        "#lastError": "lastError",
+        "#lastFailedAt": "lastFailedAt",
+        "#updatedAt": "updatedAt",
+        "#attempts": "attempts",
+      },
+      ExpressionAttributeValues: {
+        ":lastError": { S: message },
+        ":lastFailedAt": { S: now },
+        ":updatedAt": { S: now },
+        ":inc": { N: "1" },
+      },
+    }),
+  );
+}
+
 async function streamToString(stream: Readable): Promise<string> {
   const chunks: Buffer[] = [];
 
@@ -112,35 +146,47 @@ export const handler = async (event: SQSEvent): Promise<void> => {
 
     console.log("processing job", { jobId, inputS3Key });
 
-    await updateJob(jobId, "PROCESSING");
+    try {
+      await updateJob(jobId, "PROCESSING");
 
-    const object = await s3.send(
-      new GetObjectCommand({
-        Bucket: INPUT_BUCKET_NAME,
-        Key: inputS3Key,
-      }),
-    );
+      const object = await s3.send(
+        new GetObjectCommand({
+          Bucket: INPUT_BUCKET_NAME,
+          Key: inputS3Key,
+        }),
+      );
 
-    if (!object.Body) {
-      throw new Error(`S3 object body is empty for job ${jobId}`);
+      if (!object.Body) {
+        throw new Error(`S3 object body is empty for job ${jobId}`);
+      }
+
+      const raw = await streamToString(object.Body as Readable);
+      const input = JSON.parse(raw) as JobInput;
+      const text = input.text;
+
+      if (text.trim().toUpperCase() === "FAIL") {
+        console.error("intentional failure", { jobId });
+
+        throw new Error(`Intentional failure for job ${jobId}`);
+      }
+
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+
+      const result = processText(text);
+
+      await updateJob(jobId, "COMPLETED", { resultJson: result });
+
+      console.log("completed job", { jobId, result });
+    } catch (error) {
+      console.error("job processing failed", {
+        jobId,
+        inputS3Key,
+        error: error instanceof Error ? error.message : String(error),
+      });
+
+      await recordJobFailureAttempt(jobId, error);
+
+      throw error;
     }
-
-    const raw = await streamToString(object.Body as Readable);
-    const input = JSON.parse(raw) as JobInput;
-    const text = input.text;
-
-    if (text.trim().toUpperCase() === "FAIL") {
-      console.error("intentional failure", { jobId });
-
-      throw new Error(`Intentional failure for job ${jobId}`);
-    }
-
-    await new Promise((resolve) => setTimeout(resolve, 1000));
-
-    const result = processText(text);
-
-    await updateJob(jobId, "COMPLETED", { resultJson: result });
-
-    console.log("completed job", { jobId, result });
   }
 };

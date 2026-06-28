@@ -150,6 +150,18 @@ Alarms:
 * API Lambda errors alarm: triggers when the API Lambda reports errors.
 * Worker Lambda errors alarm: triggers when the Worker Lambda reports errors.
 
+### Failure metadata
+
+When a Worker Lambda attempt fails, the job record is updated with:
+
+- `attempts`
+- `lastError`
+- `lastFailedAt`
+
+The Worker then rethrows the error so SQS can retry the message. This preserves normal SQS retry and DLQ behavior while still making failures visible through the job-status API.
+
+A job is not marked as `FAILED` by the Worker because the Worker does not know whether SQS will retry again. A future improvement would be a DLQ processor Lambda that consumes DLQ messages and marks the related job as `FAILED`.
+
 ## Local prerequisites
 
 * Node.js
@@ -342,7 +354,7 @@ This project uses `RemovalPolicy.DESTROY` and auto-delete settings for learning 
 
 Possible next steps:
 
-* Add a DLQ processor Lambda that marks jobs as `FAILED`
+* Add a DLQ processor Lambda that marks jobs as `FAILED` after retries are exhausted.
 * Add attempt count and last error tracking
 * Add API authentication
 * Add request correlation IDs across API and Worker logs
@@ -350,3 +362,4 @@ Possible next steps:
 * Add a containerized version using ECS Fargate and an Application Load Balancer
 * Store large results in S3 instead of DynamoDB
 * Add integration tests for the deployed API
+* Add replay tooling for DLQ messages.
